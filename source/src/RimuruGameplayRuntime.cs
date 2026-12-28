@@ -222,6 +222,11 @@ internal sealed class RimuruRuntimeBehaviour
     private readonly List<EnemyController> _enemies = new();
     private readonly List<RimuruEffect> _effects = new();
     private readonly Dictionary<string, Sprite> _sprites = new(StringComparer.OrdinalIgnoreCase);
+    // Sprite.Create does not keep the Texture2D alive for us under IL2CPP.
+    // Retain every loaded texture for the lifetime of the runtime; otherwise
+    // the custom renderer loses Sprite.texture and the native blue fallback
+    // becomes visible after the player enters a stage.
+    private readonly List<Texture2D> _textures = new();
     private Action<string> _info = _ => { };
     private Action<string> _warning = _ => { };
     private float _nextEnemyRefresh;
@@ -685,7 +690,7 @@ internal sealed class RimuruRuntimeBehaviour
         effect.Damage = damage;
         effect.Lifetime = 1.8f;
         effect.Pierce = pierce;
-        effect.Node.transform.localScale = Vector3.one * (waterBlade ? 0.65f : 0.82f);
+        effect.Node.transform.localScale = Vector3.one * (waterBlade ? 0.42f : 0.52f);
         effect.Node.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - 45f);
     }
 
@@ -703,7 +708,7 @@ internal sealed class RimuruRuntimeBehaviour
         effect.Radius = radius;
         effect.Lifetime = lifetime;
         effect.Delay = delay;
-        effect.Node.transform.localScale = Vector3.one * 0.25f;
+        effect.Node.transform.localScale = Vector3.one * 0.12f;
     }
 
     [HideFromIl2Cpp]
@@ -720,7 +725,7 @@ internal sealed class RimuruRuntimeBehaviour
         effect.Radius = radius;
         effect.Lifetime = lifetime;
         effect.ReaperProtocol = reaperProtocol;
-        effect.Node.transform.localScale = Vector3.one * 0.6f;
+        effect.Node.transform.localScale = Vector3.one * 0.28f;
     }
 
     [HideFromIl2Cpp]
@@ -814,13 +819,13 @@ internal sealed class RimuruRuntimeBehaviour
             }
             else if (effect.Kind == RimuruEffectKind.Pulse)
             {
-                effect.Node.transform.localScale = Vector3.one * Mathf.Lerp(0.25f, effect.Radius, progress);
+                effect.Node.transform.localScale = Vector3.one * Mathf.Lerp(0.12f, effect.Radius * 0.42f, progress);
                 DamageInRadius(effect, effect.Node.transform.position, effect.Radius * progress, pull: false);
             }
             else
             {
                 effect.Node.transform.Rotate(0, 0, 170f * deltaTime);
-                effect.Node.transform.localScale = Vector3.one * Mathf.Lerp(0.6f, effect.Radius * 0.72f, Mathf.Sin(progress * Mathf.PI));
+                effect.Node.transform.localScale = Vector3.one * Mathf.Lerp(0.28f, effect.Radius * 0.34f, Mathf.Sin(progress * Mathf.PI));
                 effect.PulseTimer -= deltaTime;
                 if (effect.PulseTimer <= 0)
                 {
@@ -977,7 +982,7 @@ internal sealed class RimuruRuntimeBehaviour
             {
                 renderer.sortingOrder = 238 + player.Rangas.Count;
             }
-            node.transform.localScale = Vector3.one * (player.Rangas.Count == 0 ? 1.45f : 1.15f);
+            node.transform.localScale = Vector3.one * (player.Rangas.Count == 0 ? 0.52f : 0.42f);
             player.Rangas.Add(new RangaAvatar(node, renderer, frames, player.Rangas.Count * 2.1f));
             _info($"Ranga criado para o jogador {player.Id}: {player.Rangas.Count}/{count}, {frames.Length} frames.");
         }
@@ -1197,6 +1202,7 @@ internal sealed class RimuruRuntimeBehaviour
             texture.name = $"Rimuru/{id}";
             var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f), pixelsPerUnit);
             sprite.name = id;
+            _textures.Add(texture);
             _sprites[id] = sprite;
         }
         catch (Exception exception)
@@ -1494,7 +1500,11 @@ internal sealed class RimuruPlayerRuntime
                 _lastFlipX = primaryRenderer.flipX;
             }
 
-            var renderers = Controller.GetComponentsInChildren<SpriteRenderer>(includeInactive: true);
+            // The native character is not always a SpriteRenderer. Recent game
+            // builds can rebuild it as a MeshRenderer during a scene transition;
+            // suppress every renderer in the controller hierarchy so its blue
+            // fallback tint cannot leak above the replacement visual.
+            var renderers = Controller.GetComponentsInChildren<Renderer>(includeInactive: true);
             foreach (var renderer in renderers)
             {
                 if (!RimuruVisuals.IsUsable(renderer))
@@ -1508,14 +1518,20 @@ internal sealed class RimuruPlayerRuntime
                     var rendererId = renderer.GetInstanceID();
                     if (rendererId == primaryId)
                     {
-                        _lastFlipX = renderer.flipX;
+                        if (renderer is SpriteRenderer spriteRenderer)
+                        {
+                            _lastFlipX = spriteRenderer.flipX;
+                        }
                     }
 
                     if (!_nativeRenderersLogged)
                     {
-                        var spriteName = renderer.sprite?.name ?? "sem sprite";
+                        var spriteName = renderer is SpriteRenderer spriteRenderer && spriteRenderer.sprite is not null
+                            ? spriteRenderer.sprite.name
+                            : "sem sprite";
                         var shaderName = renderer.sharedMaterial?.shader?.name ?? "sem shader";
-                        info($"Render nativo do jogador: {renderer.gameObject.name}; sprite {spriteName}; shader {shaderName}; cor {renderer.color}.");
+                        var tint = renderer.sharedMaterial is not null ? renderer.sharedMaterial.color.ToString() : "sem material";
+                        info($"Render nativo do jogador: {renderer.gameObject.name}; sprite {spriteName}; shader {shaderName}; cor {tint}.");
                     }
 
                     renderer.enabled = false;
@@ -1625,9 +1641,9 @@ internal sealed class RimuruPlayerRuntime
             var bob = Mathf.Sin(time * (displayedForm == RimuruForm.Slime ? 9f : 7f));
             var baseScale = displayedForm switch
             {
-                RimuruForm.Slime => 1.18f,
-                RimuruForm.Humanoid => 1.45f,
-                RimuruForm.DemonLord => 1.35f,
+                RimuruForm.Slime => 0.56f,
+                RimuruForm.Humanoid => 0.48f,
+                RimuruForm.DemonLord => 0.48f,
                 _ => 1f
             };
             var squashX = baseScale * (1f + bob * (displayedForm == RimuruForm.Slime ? 0.045f : 0.018f));
@@ -1642,6 +1658,10 @@ internal sealed class RimuruPlayerRuntime
             FormNode.transform.localScale = new Vector3(_lastFlipX ? -squashX : squashX, squashY, 1f);
             FormRenderer.enabled = true;
             FormRenderer.forceRenderingOff = false;
+            // The game can recreate its native renderer after LateTick. Run a
+            // final suppression pass after binding our texture so the custom
+            // visual remains the only visible character render.
+            SuppressNativeRenderers(nativeRenderer, info);
             if (RimuruVisuals.IsUsable(nativeRenderer))
             {
                 try
@@ -1673,7 +1693,7 @@ internal sealed class RimuruPlayerRuntime
                 WeaponNode.transform.position = Controller.transform.position + new Vector3(0.38f * direction, -0.04f, -0.08f);
                 WeaponNode.transform.rotation = Quaternion.Euler(0f, 0f, attacking ? slashAngle : idleAngle + bob * 3f);
                 var evolutionGlow = Mathf.Clamp01(1f - (time - WeaponEvolutionStartedAt) / 1.2f);
-                var weaponScale = (attacking ? 1.2f : 0.92f) * (1f + evolutionGlow * 0.45f);
+                var weaponScale = (attacking ? 0.66f : 0.52f) * (1f + evolutionGlow * 0.25f);
                 WeaponNode.transform.localScale = new Vector3(facingLeft ? -weaponScale : weaponScale, weaponScale, 1f);
                 var weaponColor = evolutionGlow > 0f
                     ? Color.Lerp(Color.white, new Color(0.35f, 0.9f, 1f, 1f), evolutionGlow)

@@ -1,8 +1,8 @@
 {
   "mod": "Rimuru Mod for Vampire Survivors",
-  "version": "0.4.2",
+  "version": "0.4.5",
   "plugin": "plugin/RimuruSurvivor.dll",
-  "pluginSha256": "008566A7CFD2F7861DC671C4551E4F8599F2D488A822172E10A56BEF1389C00E",
+  "pluginSha256": "C5912AED096732E293264BF71EAD366CB29FA7CBA51F582C74AF18F5B1B9A06B",
   "customCharacter": "custom-character",
   "loader": "BepInEx 6 IL2CPP x64",
   "loaderDownloadedByInstaller": true,
